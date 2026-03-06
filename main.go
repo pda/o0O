@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const wrapWidth = 80
+const wrapWidth = 40
 
 type interpreter struct {
 	stack    []int
@@ -21,7 +21,7 @@ type interpreter struct {
 }
 
 func main() {
-	formatMode := flag.Bool("fmt", false, "format source and write to stdout")
+	formatMode := flag.Bool("fmt", false, "format source file in place")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: %s [-fmt] <program.o0O>\n", os.Args[0])
 		flag.PrintDefaults()
@@ -33,7 +33,8 @@ func main() {
 		os.Exit(2)
 	}
 
-	source, err := os.ReadFile(flag.Arg(0))
+	programPath := flag.Arg(0)
+	source, err := os.ReadFile(programPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "o0O error: read program: %v\n", err)
 		os.Exit(1)
@@ -45,7 +46,15 @@ func main() {
 			fmt.Fprintf(os.Stderr, "o0O error: format: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Fprint(os.Stdout, formatted)
+		info, err := os.Stat(programPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "o0O error: stat program: %v\n", err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(programPath, []byte(formatted), info.Mode().Perm()); err != nil {
+			fmt.Fprintf(os.Stderr, "o0O error: write program: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -220,14 +229,24 @@ func formatSource(source string) (string, error) {
 	}
 
 	var b strings.Builder
-	for i := 0; i < len(normalized); i += wrapWidth {
-		end := i + wrapWidth
-		if end > len(normalized) {
-			end = len(normalized)
+	for start := 0; start < len(normalized); {
+		end := start + wrapWidth
+		if end >= len(normalized) {
+			b.WriteString(normalized[start:])
+			b.WriteByte('\n')
+			break
 		}
-		b.WriteString(normalized[i:end])
+
+		segment := normalized[start:end]
+		if lastSpace := strings.LastIndex(segment, " "); lastSpace > 0 {
+			end = start + lastSpace
+		}
+
+		b.WriteString(normalized[start:end])
 		b.WriteByte('\n')
+		start = end
 	}
+
 	return b.String(), nil
 }
 

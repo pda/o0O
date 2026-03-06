@@ -8,7 +8,7 @@
 - Instructions are separated by a single space character.
 - Newlines are ignored entirely and are only for visual wrapping.
 - Only `o`, `0`, `O`, space, and newline are valid source characters.
-- Canonical style is hard-wrapped at 80 columns.
+- Canonical style is hard-wrapped at 40 columns.
 
 ## Trit mapping
 
@@ -50,7 +50,9 @@ Formatter output rules:
 
 - instructions joined by exactly one space
 - no blank lines
-- hard-wrapped at 80 columns
+- hard-wrapped at 40 columns
+
+Note: `-fmt` rewrites the input file in place.
 
 ## Example
 
