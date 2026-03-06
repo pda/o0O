@@ -3,6 +3,12 @@
 `o0O` is a tiny esoteric language where the only instruction tokens are `o`, `0`, and
 `O`.
 
+Interpreter usage:
+
+```bash
+go run . <program.o0O> [args...]
+```
+
 ## Source format
 
 - Instructions are separated by a single space character.
@@ -34,8 +40,10 @@ Each instruction starts with a 3-token opcode.
 - `0oo`: read one line from stdin into the line register (trailing `\n`/`\r\n` removed).
 - `0o0`: print the current line register.
 - `0O0`: parse the line register as decimal and push it onto stack.
+- `O0o`: shift the next CLI argument into the line register.
 - `00o<target>`: unconditional jump to instruction number `target` (1-based instruction index).
 - `000<target>`: pop one value, jump to `target` if it is `0`.
+- `Ooo`: run another `o0O` program from the path in the line register.
 - `o0O`: halt immediately.
 
 ## Formatter
@@ -72,6 +80,13 @@ Interactive example:
 
 ```bash
 go run . helloname.o0O
+```
+
+Meta-interpreter example:
+
+```bash
+go build -o o0O .
+./o0O o0O.o0O helloworld.o0O
 ```
 
 Looping example:

@@ -16,6 +16,7 @@ const wrapWidth = 40
 type interpreter struct {
 	stack    []int
 	lastLine string
+	args     []string
 	in       *bufio.Reader
 	out      io.Writer
 }
@@ -23,12 +24,12 @@ type interpreter struct {
 func main() {
 	formatMode := flag.Bool("fmt", false, "format source file in place")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: %s [-fmt] <program.o0O>\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "usage: %s [-fmt] <program.o0O> [args...]\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 
-	if flag.NArg() != 1 {
+	if flag.NArg() < 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -59,8 +60,9 @@ func main() {
 	}
 
 	vm := interpreter{
-		in:  bufio.NewReader(os.Stdin),
-		out: os.Stdout,
+		args: append([]string(nil), flag.Args()[1:]...),
+		in:   bufio.NewReader(os.Stdin),
+		out:  os.Stdout,
 	}
 	if err := vm.run(string(source)); err != nil {
 		fmt.Fprintf(os.Stderr, "o0O error: %v\n", err)
@@ -162,6 +164,29 @@ func (vm *interpreter) run(source string) error {
 			}
 			if _, err := fmt.Fprintf(vm.out, "%d", vm.pop()); err != nil {
 				return fmt.Errorf("instruction %d: write output: %w", insNo, err)
+			}
+		case "O0o":
+			if len(vm.args) < 1 {
+				return fmt.Errorf("instruction %d: O0o needs at least 1 program argument", insNo)
+			}
+			vm.lastLine = vm.args[0]
+			vm.args = vm.args[1:]
+		case "Ooo":
+			path := strings.TrimSpace(vm.lastLine)
+			if path == "" {
+				return fmt.Errorf("instruction %d: Ooo needs a non-empty path in line register", insNo)
+			}
+			source, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("instruction %d: read program %q: %w", insNo, path, err)
+			}
+			child := interpreter{
+				args: append([]string(nil), vm.args...),
+				in:   vm.in,
+				out:  vm.out,
+			}
+			if err := child.run(string(source)); err != nil {
+				return fmt.Errorf("instruction %d: execute %q: %w", insNo, path, err)
 			}
 		case "o0O":
 			return nil
