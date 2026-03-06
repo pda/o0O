@@ -19,6 +19,12 @@ type interpreter struct {
 	args     []string
 	in       *bufio.Reader
 	out      io.Writer
+
+	metaProgram []string
+	metaPC      int
+	metaCurrent string
+	metaPayload string
+	metaStack   []int
 }
 
 func main() {
@@ -118,6 +124,18 @@ func (vm *interpreter) run(source string) error {
 				return fmt.Errorf("instruction %d: o00 needs 1 stack value", insNo)
 			}
 			vm.stack = append(vm.stack, vm.stack[len(vm.stack)-1])
+		case "oO0":
+			if len(vm.stack) < 1 {
+				return fmt.Errorf("instruction %d: oO0 needs 1 stack value", insNo)
+			}
+			vm.pop()
+		case "oOO":
+			if len(vm.stack) < 2 {
+				return fmt.Errorf("instruction %d: oOO needs 2 stack values", insNo)
+			}
+			b := vm.pop()
+			a := vm.pop()
+			vm.stack = append(vm.stack, b, a)
 		case "000":
 			if len(vm.stack) < 1 {
 				return fmt.Errorf("instruction %d: 000 needs 1 stack value", insNo)
@@ -165,12 +183,36 @@ func (vm *interpreter) run(source string) error {
 			if _, err := fmt.Fprintf(vm.out, "%d", vm.pop()); err != nil {
 				return fmt.Errorf("instruction %d: write output: %w", insNo, err)
 			}
+		case "0oO":
+			if len(vm.stack) < 1 {
+				return fmt.Errorf("instruction %d: 0oO needs 1 stack value", insNo)
+			}
+			vm.metaStack = append(vm.metaStack, vm.pop())
+		case "0Oo":
+			if len(vm.metaStack) < 1 {
+				return fmt.Errorf("instruction %d: 0Oo needs 1 target stack value", insNo)
+			}
+			vm.stack = append(vm.stack, vm.metaPop())
 		case "O0o":
 			if len(vm.args) < 1 {
 				return fmt.Errorf("instruction %d: O0o needs at least 1 program argument", insNo)
 			}
 			vm.lastLine = vm.args[0]
 			vm.args = vm.args[1:]
+		case "O00":
+			n, err := decodeTritNumber(vm.metaPayload)
+			if err != nil {
+				return fmt.Errorf("instruction %d: %w", insNo, err)
+			}
+			vm.stack = append(vm.stack, n)
+		case "O0O":
+			lit, err := decodePackedBytes(vm.metaPayload)
+			if err != nil {
+				return fmt.Errorf("instruction %d: %w", insNo, err)
+			}
+			if _, err := vm.out.Write(lit); err != nil {
+				return fmt.Errorf("instruction %d: write output: %w", insNo, err)
+			}
 		case "Ooo":
 			path := strings.TrimSpace(vm.lastLine)
 			if path == "" {
@@ -188,6 +230,70 @@ func (vm *interpreter) run(source string) error {
 			if err := child.run(string(source)); err != nil {
 				return fmt.Errorf("instruction %d: execute %q: %w", insNo, path, err)
 			}
+		case "OO0":
+			path := strings.TrimSpace(vm.lastLine)
+			if path == "" {
+				return fmt.Errorf("instruction %d: OO0 needs a non-empty path in line register", insNo)
+			}
+			source, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("instruction %d: read target program %q: %w", insNo, path, err)
+			}
+			program, err := parseProgram(string(source))
+			if err != nil {
+				return fmt.Errorf("instruction %d: parse target program %q: %w", insNo, path, err)
+			}
+			vm.metaProgram = program
+			vm.metaPC = 1
+			vm.metaCurrent = ""
+			vm.metaPayload = ""
+			vm.metaStack = vm.metaStack[:0]
+		case "OOO":
+			if vm.metaPC < 1 || vm.metaPC > len(vm.metaProgram) {
+				vm.stack = append(vm.stack, 0)
+				vm.metaCurrent = ""
+				vm.metaPayload = ""
+				break
+			}
+			vm.metaCurrent = vm.metaProgram[vm.metaPC-1]
+			vm.metaPC++
+			vm.metaPayload = ""
+			vm.stack = append(vm.stack, 1)
+		case "OOo":
+			if vm.metaCurrent == "" {
+				return fmt.Errorf("instruction %d: OOo needs a fetched target instruction", insNo)
+			}
+			if len(vm.metaCurrent) < 3 {
+				return fmt.Errorf("instruction %d: fetched target instruction is too short", insNo)
+			}
+			metaOp := vm.metaCurrent[:3]
+			id, ok := metaOpcodeID(metaOp)
+			if !ok {
+				return fmt.Errorf("instruction %d: unsupported target opcode %q", insNo, metaOp)
+			}
+			vm.metaPayload = vm.metaCurrent[3:]
+			vm.stack = append(vm.stack, id)
+		case "Oo0":
+			if len(vm.stack) < 1 {
+				return fmt.Errorf("instruction %d: Oo0 needs 1 stack value", insNo)
+			}
+			target := vm.pop()
+			if target < 1 || target > len(vm.metaProgram) {
+				return fmt.Errorf("instruction %d: target pc %d out of range 1..%d", insNo, target, len(vm.metaProgram))
+			}
+			vm.metaPC = target
+		case "OoO":
+			if len(vm.stack) < 2 {
+				return fmt.Errorf("instruction %d: OoO needs 2 stack values", insNo)
+			}
+			target := vm.pop()
+			cond := vm.pop()
+			if cond == 0 {
+				if target < 1 || target > len(vm.metaProgram) {
+					return fmt.Errorf("instruction %d: target pc %d out of range 1..%d", insNo, target, len(vm.metaProgram))
+				}
+				vm.metaPC = target
+			}
 		case "o0O":
 			return nil
 		default:
@@ -202,6 +308,13 @@ func (vm *interpreter) pop() int {
 	last := len(vm.stack) - 1
 	v := vm.stack[last]
 	vm.stack = vm.stack[:last]
+	return v
+}
+
+func (vm *interpreter) metaPop() int {
+	last := len(vm.metaStack) - 1
+	v := vm.metaStack[last]
+	vm.metaStack = vm.metaStack[:last]
 	return v
 }
 
@@ -326,5 +439,38 @@ func tritValue(c byte) int {
 		return 2
 	default:
 		panic("tritValue called with invalid token")
+	}
+}
+
+func metaOpcodeID(op string) (int, bool) {
+	switch op {
+	case "ooo":
+		return 1, true
+	case "oo0":
+		return 2, true
+	case "ooO":
+		return 3, true
+	case "o0o":
+		return 4, true
+	case "o00":
+		return 5, true
+	case "000":
+		return 6, true
+	case "00o":
+		return 7, true
+	case "00O":
+		return 8, true
+	case "0oo":
+		return 9, true
+	case "0o0":
+		return 10, true
+	case "0O0":
+		return 11, true
+	case "0OO":
+		return 12, true
+	case "o0O":
+		return 13, true
+	default:
+		return 0, false
 	}
 }

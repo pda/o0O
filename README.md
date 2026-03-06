@@ -45,6 +45,22 @@ Each instruction starts with a 3-token opcode.
 - `000<target>`: pop one value, jump to `target` if it is `0`.
 - `Ooo`: run another `o0O` program from the path in the line register.
 - `o0O`: halt immediately.
+- `oO0`: drop one stack value.
+- `oOO`: swap top two stack values.
+
+### Meta-interpreter opcodes
+
+These are used by `o0O.o0O` to implement a real interpreter in `o0O`:
+
+- `OO0`: load target program from path in line register.
+- `OOO`: fetch next target instruction, push `1` if fetched else `0`.
+- `OOo`: decode fetched target instruction, push opcode id and cache payload.
+- `O00`: decode cached payload as base-3 integer and push.
+- `O0O`: decode cached payload as packed literal and print it.
+- `0oO`: move one value from main stack to target stack.
+- `0Oo`: move one value from target stack to main stack.
+- `Oo0`: pop target PC and jump target program unconditionally.
+- `OoO`: pop `target`, pop `cond`; jump target program if `cond == 0`.
 
 ## Formatter
 
@@ -86,7 +102,7 @@ Meta-interpreter example:
 
 ```bash
 go build -o o0O .
-./o0O o0O.o0O helloworld.o0O
+./o0O o0O.o0O helloworld.o0o
 ```
 
 Looping example:
