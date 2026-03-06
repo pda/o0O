@@ -27,6 +27,13 @@ Each line starts with a 3-token opcode.
 - `ooO`: pop two values, push `(a+b) mod 256`.
 - `o0o`: pop one value and print it as a byte.
 - `o00`: duplicate top stack value.
+- `00O`: pop two values, push `a-b`.
+- `0OO`: pop one value and print it in decimal.
+- `0oo`: read one line from stdin into the line register (trailing `\n`/`\r\n` removed).
+- `0o0`: print the current line register.
+- `0O0`: parse the line register as decimal and push it onto stack.
+- `00o<target>`: unconditional jump to instruction number `target` (1-based, non-empty lines only).
+- `000<target>`: pop one value, jump to `target` if it is `0`.
 - `o0O`: halt immediately.
 
 ## Example
@@ -41,4 +48,28 @@ Output:
 
 ```text
 Hello0O world!
+```
+
+Interactive example:
+
+```bash
+go run . helloname.o0O
+```
+
+Looping example:
+
+```text
+$ go run . countdown.o0O
+Enter countdown start: 10
+10
+9
+8
+7
+6
+5
+4
+3
+2
+1
+o0OOOoooOO0000OOO00!
 ```
