@@ -1,12 +1,14 @@
 # o0O
 
-`o0O` is a tiny esoteric language where the only tokens are `o`, `0`, and `O`.
+`o0O` is a tiny esoteric language where the only instruction tokens are `o`, `0`, and
+`O`.
 
 ## Source format
 
-- Programs are newline-separated instructions.
-- Each non-empty line must contain only `o`, `0`, `O`.
-- No spaces, tabs, or other characters are allowed.
+- Instructions are separated by a single space character.
+- Newlines are ignored entirely and are only for visual wrapping.
+- Only `o`, `0`, `O`, space, and newline are valid source characters.
+- Canonical style is hard-wrapped at 80 columns.
 
 ## Trit mapping
 
@@ -18,7 +20,7 @@ The language treats tokens as base-3 digits (trits):
 
 ## Instructions
 
-Each line starts with a 3-token opcode.
+Each instruction starts with a 3-token opcode.
 
 - `ooo<literal>`: print a packed string literal.
   - The literal is encoded as 6 trits per byte (big-endian base-3).
@@ -32,9 +34,23 @@ Each line starts with a 3-token opcode.
 - `0oo`: read one line from stdin into the line register (trailing `\n`/`\r\n` removed).
 - `0o0`: print the current line register.
 - `0O0`: parse the line register as decimal and push it onto stack.
-- `00o<target>`: unconditional jump to instruction number `target` (1-based, non-empty lines only).
+- `00o<target>`: unconditional jump to instruction number `target` (1-based instruction index).
 - `000<target>`: pop one value, jump to `target` if it is `0`.
 - `o0O`: halt immediately.
+
+## Formatter
+
+Normalize and wrap a source file:
+
+```bash
+go run . -fmt helloworld.o0O
+```
+
+Formatter output rules:
+
+- instructions joined by exactly one space
+- no blank lines
+- hard-wrapped at 80 columns
 
 ## Example
 

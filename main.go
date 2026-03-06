@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -10,10 +11,7 @@ import (
 	"strings"
 )
 
-type instruction struct {
-	lineNo int
-	text   string
-}
+const wrapWidth = 80
 
 type interpreter struct {
 	stack    []int
@@ -23,15 +21,32 @@ type interpreter struct {
 }
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintf(os.Stderr, "usage: %s <program.o0O>\n", os.Args[0])
+	formatMode := flag.Bool("fmt", false, "format source and write to stdout")
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "usage: %s [-fmt] <program.o0O>\n", os.Args[0])
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+
+	if flag.NArg() != 1 {
+		flag.Usage()
 		os.Exit(2)
 	}
 
-	source, err := os.ReadFile(os.Args[1])
+	source, err := os.ReadFile(flag.Arg(0))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "o0O error: read program: %v\n", err)
 		os.Exit(1)
+	}
+
+	if *formatMode {
+		formatted, err := formatSource(string(source))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "o0O error: format: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Fprint(os.Stdout, formatted)
+		return
 	}
 
 	vm := interpreter{
@@ -45,74 +60,60 @@ func main() {
 }
 
 func (vm *interpreter) run(source string) error {
-	lines := strings.Split(source, "\n")
-	program := make([]instruction, 0, len(lines))
-
-	for i, line := range lines {
-		lineNo := i + 1
-		if line == "" {
-			continue
-		}
-		if err := validateLine(line); err != nil {
-			return fmt.Errorf("line %d: %w", lineNo, err)
-		}
-		if len(line) < 3 {
-			return fmt.Errorf("line %d: instruction too short", lineNo)
-		}
-		program = append(program, instruction{
-			lineNo: lineNo,
-			text:   line,
-		})
+	program, err := parseProgram(source)
+	if err != nil {
+		return err
 	}
 
 	pc := 0
 	for pc < len(program) {
+		insNo := pc + 1
 		ins := program[pc]
-		op := ins.text[:3]
-		arg := ins.text[3:]
+		op := ins[:3]
+		arg := ins[3:]
 		nextPC := pc + 1
 
 		switch op {
 		case "ooo":
 			lit, err := decodePackedBytes(arg)
 			if err != nil {
-				return fmt.Errorf("line %d: %w", ins.lineNo, err)
+				return fmt.Errorf("instruction %d: %w", insNo, err)
 			}
 			if _, err := vm.out.Write(lit); err != nil {
-				return fmt.Errorf("line %d: write output: %w", ins.lineNo, err)
+				return fmt.Errorf("instruction %d: write output: %w", insNo, err)
 			}
 		case "oo0":
 			n, err := decodeTritNumber(arg)
 			if err != nil {
-				return fmt.Errorf("line %d: %w", ins.lineNo, err)
+				return fmt.Errorf("instruction %d: %w", insNo, err)
 			}
 			vm.stack = append(vm.stack, n)
 		case "ooO":
 			if len(vm.stack) < 2 {
-				return fmt.Errorf("line %d: ooO needs 2 stack values", ins.lineNo)
+				return fmt.Errorf("instruction %d: ooO needs 2 stack values", insNo)
 			}
 			b := vm.pop()
 			a := vm.pop()
 			vm.stack = append(vm.stack, (a+b)&0xFF)
 		case "o0o":
 			if len(vm.stack) < 1 {
-				return fmt.Errorf("line %d: o0o needs 1 stack value", ins.lineNo)
+				return fmt.Errorf("instruction %d: o0o needs 1 stack value", insNo)
 			}
 			if _, err := fmt.Fprintf(vm.out, "%c", byte(vm.pop())); err != nil {
-				return fmt.Errorf("line %d: write output: %w", ins.lineNo, err)
+				return fmt.Errorf("instruction %d: write output: %w", insNo, err)
 			}
 		case "o00":
 			if len(vm.stack) < 1 {
-				return fmt.Errorf("line %d: o00 needs 1 stack value", ins.lineNo)
+				return fmt.Errorf("instruction %d: o00 needs 1 stack value", insNo)
 			}
 			vm.stack = append(vm.stack, vm.stack[len(vm.stack)-1])
 		case "000":
 			if len(vm.stack) < 1 {
-				return fmt.Errorf("line %d: 000 needs 1 stack value", ins.lineNo)
+				return fmt.Errorf("instruction %d: 000 needs 1 stack value", insNo)
 			}
 			target, err := decodeJumpTarget(arg, len(program))
 			if err != nil {
-				return fmt.Errorf("line %d: %w", ins.lineNo, err)
+				return fmt.Errorf("instruction %d: %w", insNo, err)
 			}
 			if vm.pop() == 0 {
 				nextPC = target - 1
@@ -120,12 +121,12 @@ func (vm *interpreter) run(source string) error {
 		case "00o":
 			target, err := decodeJumpTarget(arg, len(program))
 			if err != nil {
-				return fmt.Errorf("line %d: %w", ins.lineNo, err)
+				return fmt.Errorf("instruction %d: %w", insNo, err)
 			}
 			nextPC = target - 1
 		case "00O":
 			if len(vm.stack) < 2 {
-				return fmt.Errorf("line %d: 00O needs 2 stack values", ins.lineNo)
+				return fmt.Errorf("instruction %d: 00O needs 2 stack values", insNo)
 			}
 			b := vm.pop()
 			a := vm.pop()
@@ -133,30 +134,30 @@ func (vm *interpreter) run(source string) error {
 		case "0oo":
 			line, err := vm.readLine()
 			if err != nil {
-				return fmt.Errorf("line %d: read input: %w", ins.lineNo, err)
+				return fmt.Errorf("instruction %d: read input: %w", insNo, err)
 			}
 			vm.lastLine = line
 		case "0o0":
 			if _, err := io.WriteString(vm.out, vm.lastLine); err != nil {
-				return fmt.Errorf("line %d: write output: %w", ins.lineNo, err)
+				return fmt.Errorf("instruction %d: write output: %w", insNo, err)
 			}
 		case "0O0":
 			n, err := strconv.Atoi(strings.TrimSpace(vm.lastLine))
 			if err != nil {
-				return fmt.Errorf("line %d: line register is not a valid decimal integer", ins.lineNo)
+				return fmt.Errorf("instruction %d: line register is not a valid decimal integer", insNo)
 			}
 			vm.stack = append(vm.stack, n)
 		case "0OO":
 			if len(vm.stack) < 1 {
-				return fmt.Errorf("line %d: 0OO needs 1 stack value", ins.lineNo)
+				return fmt.Errorf("instruction %d: 0OO needs 1 stack value", insNo)
 			}
 			if _, err := fmt.Fprintf(vm.out, "%d", vm.pop()); err != nil {
-				return fmt.Errorf("line %d: write output: %w", ins.lineNo, err)
+				return fmt.Errorf("instruction %d: write output: %w", insNo, err)
 			}
 		case "o0O":
 			return nil
 		default:
-			return fmt.Errorf("line %d: unknown opcode %q", ins.lineNo, op)
+			return fmt.Errorf("instruction %d: unknown opcode %q", insNo, op)
 		}
 		pc = nextPC
 	}
@@ -180,13 +181,54 @@ func (vm *interpreter) readLine() (string, error) {
 	return line, nil
 }
 
-func validateLine(line string) error {
-	for _, c := range line {
-		if c != 'o' && c != '0' && c != 'O' {
-			return fmt.Errorf("invalid token %q", c)
+func parseProgram(source string) ([]string, error) {
+	compact := make([]rune, 0, len(source))
+	for i, c := range source {
+		switch c {
+		case 'o', '0', 'O', ' ':
+			compact = append(compact, c)
+		case '\n', '\r':
+			// Newlines are ignored completely.
+		default:
+			return nil, fmt.Errorf("invalid token %q at byte %d", c, i)
 		}
 	}
-	return nil
+
+	raw := strings.Split(string(compact), " ")
+	program := make([]string, 0, len(raw))
+	for _, ins := range raw {
+		if ins == "" {
+			continue
+		}
+		if len(ins) < 3 {
+			return nil, fmt.Errorf("instruction %d is too short", len(program)+1)
+		}
+		program = append(program, ins)
+	}
+	return program, nil
+}
+
+func formatSource(source string) (string, error) {
+	program, err := parseProgram(source)
+	if err != nil {
+		return "", err
+	}
+
+	normalized := strings.Join(program, " ")
+	if normalized == "" {
+		return "", nil
+	}
+
+	var b strings.Builder
+	for i := 0; i < len(normalized); i += wrapWidth {
+		end := i + wrapWidth
+		if end > len(normalized) {
+			end = len(normalized)
+		}
+		b.WriteString(normalized[i:end])
+		b.WriteByte('\n')
+	}
+	return b.String(), nil
 }
 
 func decodePackedBytes(payload string) ([]byte, error) {
